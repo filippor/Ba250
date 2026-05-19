@@ -1,40 +1,92 @@
-# Allow build scripts to be referenced without being copied into the final image
-FROM scratch AS ctx
-COPY build_files /
-
-# Base Image
 FROM ghcr.io/ublue-os/bazzite:stable
 
-## Other possible base images include:
-# FROM ghcr.io/ublue-os/bazzite:latest
-# FROM ghcr.io/ublue-os/bluefin-nvidia:stable
-# 
-# ... and so on, here are more base images
-# Universal Blue Images: https://github.com/orgs/ublue-os/packages
-# Fedora base image: quay.io/fedora/fedora-bootc:41
-# CentOS base images: quay.io/centos-bootc/centos-bootc:stream10
+SHELL ["/bin/bash", "-euxo", "pipefail", "-c"]
 
-### [IM]MUTABLE /opt
-## Some bootable images, like Fedora, have /opt symlinked to /var/opt, in order to
-## make it mutable/writable for users. However, some packages write files to this directory,
-## thus its contents might be wiped out when bootc deploys an image, making it troublesome for
-## some packages. Eg, google-chrome, docker-desktop.
-##
-## Uncomment the following line if one desires to make /opt immutable and be able to be used
-## by the package manager.
+RUN mkdir -p /tmp/work
 
-# RUN rm /opt && mkdir /opt
+# Detect installed kernel from RPM metadata
+RUN KERNEL_PKG=$(rpm -q --qf '%{NAME}\n' kernel-core | head -n1) && \
+    KERNEL_VER=$(rpm -q --qf '%{VERSION}\n' "${KERNEL_PKG}") && \
+    KERNEL_REL=$(rpm -q --qf '%{RELEASE}\n' "${KERNEL_PKG}") && \
+    KERNEL_ARCH=$(rpm -q --qf '%{ARCH}\n' "${KERNEL_PKG}") && \
+    OGC_RELEASE=$(echo "${KERNEL_REL}" | sed -E 's/\.[0-9]+\.fc[0-9]+.*$//') && \
+    KERNEL_TAG="v${KERNEL_VER}-${OGC_RELEASE}" && \
+    KERNEL_UNAME="${KERNEL_VER}-${KERNEL_REL}.${KERNEL_ARCH}" && \
+    echo "${KERNEL_TAG}" > /tmp/work/kernel_tag && \
+    echo "${KERNEL_UNAME}" > /tmp/work/kernel_uname
 
-### MODIFICATIONS
-## make modifications desired in your image and install packages by modifying the build.sh script
-## the following RUN directive does all the things required to run "build.sh" as recommended.
+# Build deps + kernel-devel for matching Module.symvers/build tree
+RUN dnf install -y \
+      curl unzip patch zstd xz \
+      clang lld llvm \
+      gcc make bc bison flex \
+      elfutils-libelf-devel openssl openssl-devel \
+      dwarves perl rsync findutils cpio \
+      python3 dracut kmod && \
+    dnf clean all
 
-RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
-    --mount=type=cache,dst=/var/cache \
-    --mount=type=cache,dst=/var/log \
-    --mount=type=tmpfs,dst=/tmp \
-    /ctx/build.sh
-    
-### LINTING
-## Verify final image and contents are correct.
-RUN bootc container lint
+# Fetch OGC source matching installed kernel
+RUN KERNEL_TAG=$(cat /tmp/work/kernel_tag) && \
+    curl -L -o /tmp/work/linux.zip \
+      "https://github.com/OpenGamingCollective/linux/archive/refs/tags/${KERNEL_TAG}.zip" && \
+    unzip /tmp/work/linux.zip -d /tmp/work && \
+    mv /tmp/work/linux-* /tmp/work/linux-src
+
+# Local patch from build context
+COPY enable_40_cu.patch /tmp/work/bc250-40cu-amdgpu.patch
+
+RUN patch -d /tmp/work/linux-src -p1 < /tmp/work/bc250-40cu-amdgpu.patch
+
+# Copy matching config into source tree only to keep generated headers/options aligned
+RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
+    if [[ -f "/usr/src/kernels/${KERNEL_UNAME}/.config" ]]; then \
+      cp "/usr/src/kernels/${KERNEL_UNAME}/.config" /tmp/work/linux-src/.config; \
+    elif [[ -f "/usr/lib/modules/${KERNEL_UNAME}/build/.config" ]]; then \
+      cp "/usr/lib/modules/${KERNEL_UNAME}/build/.config" /tmp/work/linux-src/.config; \
+    else \
+      echo "Kernel config not found for ${KERNEL_UNAME}" >&2; exit 1; \
+    fi
+
+# Build only amdgpu against installed kernel-devel tree
+RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
+    KBUILD="/usr/src/kernels/${KERNEL_UNAME}" && \
+    MODSRC="/tmp/work/linux-src/drivers/gpu/drm/amd/amdgpu" && \
+    test -d "${KBUILD}" && test -f "${KBUILD}/Module.symvers" && \
+    if grep -q "CONFIG_CC_IS_CLANG=y" "${KBUILD}/.config"; then \
+      echo "Building with clang/LLVM"; \
+      env CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 \
+        make -C "${KBUILD}" M="${MODSRC}" -j"$(nproc)" modules; \
+    else \
+      echo "Building with GCC"; \
+      make -C "${KBUILD}" M="${MODSRC}" -j"$(nproc)" modules; \
+    fi
+# Replace amdgpu module, preserving original compression format
+RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
+    MODULE_DIR="/usr/lib/modules/${KERNEL_UNAME}/kernel/drivers/gpu/drm/amd/amdgpu" && \
+    OEM_BASE="${MODULE_DIR}/amdgpu.ko" && \
+    SRC_KO="/tmp/work/linux-src/drivers/gpu/drm/amd/amdgpu/amdgpu.ko" && \
+    mkdir -p "${MODULE_DIR}" && \
+    test -f "${SRC_KO}" && \
+    if [[ -f "${OEM_BASE}.xz" ]]; then \
+      xz -f "${SRC_KO}" && install -D -m 0644 "${SRC_KO}.xz" "${OEM_BASE}.xz"; \
+    elif [[ -f "${OEM_BASE}.zst" ]]; then \
+      zstd -f "${SRC_KO}" -o "${SRC_KO}.zst" && install -D -m 0644 "${SRC_KO}.zst" "${OEM_BASE}.zst"; \
+    else \
+      install -D -m 0644 "${SRC_KO}" "${OEM_BASE}"; \
+    fi && \
+    depmod -a "${KERNEL_UNAME}"
+
+RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
+    dracut --force --kver "${KERNEL_UNAME}"
+
+RUN dnf remove -y \
+      kernel-devel \
+      curl unzip patch zstd xz \
+      clang lld llvm \
+      gcc make bc bison flex \
+      elfutils-libelf-devel openssl-devel \
+      dwarves perl rsync && \
+    dnf clean all && \
+    rm -rf /tmp/work /var/cache/dnf
+
+RUN ostree container commit

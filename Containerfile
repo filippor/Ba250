@@ -98,11 +98,19 @@ RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
       make M=drivers/gpu/drm/amd/amdgpu -j"$(nproc)" modules modules_install; \
     fi
 
+# Setup COPR and install SMU governor package (bazzite-style dnf5 copr flow)
+RUN dnf5 -y copr enable filippor/bazzite && \
+    dnf5 -y config-manager setopt copr:copr.fedorainfracloud.org:filippor:bazzite.priority=98 && \
+    dnf5 -y install cyan-skillfish-governor-smu && \
+    dnf5 clean all
+
 
 RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
     /usr/bin/dracut --no-hostonly --kver "${KERNEL_UNAME}" --reproducible --zstd \
       -v --add ostree --add fido2 -f "/usr/lib/modules/${KERNEL_UNAME}/initramfs.img" && \
     chmod 0600 "/usr/lib/modules/${KERNEL_UNAME}/initramfs.img"
+
+
 
 RUN dnf remove -y \
       patch \

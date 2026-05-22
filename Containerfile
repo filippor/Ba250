@@ -1,4 +1,4 @@
-ARG BASE_IMAGE="ghcr.io/ublue-os/bazzite:stable"
+ARG BASE_IMAGE="ghcr.io/ublue-os/bazzite-deck:stable"
 FROM ${BASE_IMAGE}
 
 SHELL ["/bin/bash", "-euxo", "pipefail", "-c"]
@@ -111,6 +111,20 @@ RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
     test -f "${KBUILD}/Module.symvers" && \
     cp "${KBUILD}/Module.symvers" "${LINUX_SRC}/"
 
+# BA patches expect downstream kernel files that are not present in the vanilla tarball.
+# Fetch Makefile.rhelver from the same kernel-bazzite tag as the patch set.
+RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
+    KERNEL_FLAVOR=$(cat /tmp/work/kernel_flavor) && \
+    LINUX_SRC=$(cat /tmp/work/linux_src_path) && \
+    if [[ "${KERNEL_FLAVOR}" == "ba" ]]; then \
+      source /tmp/work/kernel_vars && \
+      BA_REF="${BA_PATCH_REF:-${FLAVOR_VERSION%%.fc*}}"; \
+      if [[ -f "${LINUX_SRC}/drivers/custom/Kconfig" ]]; then \
+        sed -i '/^[[:space:]]*source[[:space:]]\+"drivers\/custom\//d' "${LINUX_SRC}/drivers/custom/Kconfig"; \
+      fi; \
+      wget "${BA_PATCH_REPO_RAW}/${BA_REF}/Makefile.rhelver" -O "${LINUX_SRC}/Makefile.rhelver"; \
+    fi
+
 # Disable custom drivers in kernel config (BA patches reference out-of-tree modules not present)
 RUN LINUX_SRC=$(cat /tmp/work/linux_src_path) && \
     sed -i '/^CONFIG_DRIVERS_CUSTOM=/d; /^# CONFIG_DRIVERS_CUSTOM/d' "${LINUX_SRC}/.config" && \
@@ -153,4 +167,16 @@ RUN dnf remove -y \
       dwarves  && \
     dnf clean all && \
     rm -rf /tmp/work /var/cache/dnf
-RUN bootc container lint
+RUN rm -rf \
+      /run/dnf \
+      /tmp/.wget-hpkp_lck_0 \
+      /tmp/.wget-hsts_lck_0 \
+      /var/cache/ldconfig/aux-cache \
+      /var/cache/libdnf5 \
+      /var/lib/dnf \
+      /var/log/dnf5.log
+RUN if command -v bootc >/dev/null; then \
+      bootc container lint; \
+    else \
+      echo "Skipping bootc container lint: bootc is not present in the base image"; \
+    fi

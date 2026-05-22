@@ -131,4 +131,6 @@ RUN dnf remove -y \
     dnf clean all && \
     rm -rf /tmp/work /var/cache/dnf
 
+RUN command -v ostree >/dev/null || (dnf install -y ostree && dnf clean all)
+
 RUN ostree container commit

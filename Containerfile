@@ -117,11 +117,9 @@ RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
 #     depmod -a "${KERNEL_UNAME}"
 
 RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
-    mkdir -p /tmp/work/dracut-empty/conf.d && \
-    : > /tmp/work/dracut-empty/dracut.conf && \
-    dracut --force --kver "${KERNEL_UNAME}" \
-      --conf /tmp/work/dracut-empty/dracut.conf \
-      --confdir /tmp/work/dracut-empty/conf.d
+    /usr/bin/dracut --no-hostonly --kver "${KERNEL_UNAME}" --reproducible --zstd \
+      -v --add ostree --add fido2 -f "/usr/lib/modules/${KERNEL_UNAME}/initramfs.img" && \
+    chmod 0600 "/usr/lib/modules/${KERNEL_UNAME}/initramfs.img"
 
 RUN dnf remove -y \
       kernel-devel \

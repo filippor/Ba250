@@ -84,21 +84,21 @@ RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
     test -f "${KBUILD}/Module.symvers" && \
     cp "${KBUILD}/Module.symvers" "${LINUX_SRC}/"
 
-# Build amdgpu against patched kernel source (with kernel-devel Module.symvers for compatibility)
+# Build amdgpu from full patched tree using in-tree module path
 RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
     LINUX_SRC=$(cat /tmp/work/linux_src_path) && \
-    MODSRC="${LINUX_SRC}/drivers/gpu/drm/amd/amdgpu" && \
     test -d "${LINUX_SRC}" && test -f "${LINUX_SRC}/.config" && \
     cd "${LINUX_SRC}" && \
     if grep -q "CONFIG_CC_IS_CLANG=y" ".config"; then \
       echo "Building with clang/LLVM"; \
       env CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 \
       make -j"$(nproc)" modules_prepare; \
-      make M="${MODSRC}" -j"$(nproc)" modules modules_install; \
+      env CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 \
+      make M=drivers/gpu/drm/amd/amdgpu -j"$(nproc)" modules modules_install; \
     else \
       echo "Building with GCC"; \
       make -j"$(nproc)" modules_prepare; \
-      make M="${MODSRC}" -j"$(nproc)" modules modules_install; \
+      make M=drivers/gpu/drm/amd/amdgpu -j"$(nproc)" modules modules_install; \
     fi
 # # Replace amdgpu module, preserving original compression format
 # RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \

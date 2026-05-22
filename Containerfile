@@ -63,32 +63,36 @@ RUN KERNEL_TAG=$(cat /tmp/work/kernel_tag) && \
     source /tmp/work/kernel_vars && \
     LINUX_SRC="/tmp/work/linux-src" && \
     cd /tmp/work && \
-    wget https://cdn.kernel.org/pub/linux/kernel/v${MAJOR_VERSION}/linux-${TAR_KVER}.tar.xz && \
-    wget https://cdn.kernel.org/pub/linux/kernel/v${MAJOR_VERSION}/linux-${TAR_KVER}.tar.sign && \
-    wget https://raw.githubusercontent.com/duggasco/bc250-40cu-unlock/refs/heads/main/patch/bc250-40cu-amdgpu.patch &&  \
+    wget --no-hsts https://cdn.kernel.org/pub/linux/kernel/v${MAJOR_VERSION}/linux-${TAR_KVER}.tar.xz && \
+    wget --no-hsts https://cdn.kernel.org/pub/linux/kernel/v${MAJOR_VERSION}/linux-${TAR_KVER}.tar.sign && \
+    wget --no-hsts https://raw.githubusercontent.com/duggasco/bc250-40cu-unlock/refs/heads/main/patch/bc250-40cu-amdgpu.patch &&  \
     tar -xf linux-${TAR_KVER}.tar.xz && \
     mv linux-${TAR_KVER} "${LINUX_SRC}" && \
     echo "${LINUX_SRC}" > /tmp/work/linux_src_path && \
     cd "${LINUX_SRC}" && \
     if [[ "${KERNEL_FLAVOR}" == "ogc" ]]; then \
-      wget "https://github.com/OpenGamingCollective/linux/releases/download/v${FLAVOR_VERSION}/monolithic.patch" -O /tmp/work/flavor.patch && \
+      wget --no-hsts "https://github.com/OpenGamingCollective/linux/releases/download/v${FLAVOR_VERSION}/monolithic.patch" -O /tmp/work/flavor.patch && \
       patch -Np1 < /tmp/work/flavor.patch; \
     elif [[ "${KERNEL_FLAVOR}" == "ba" ]]; then \
       BA_REF="${BA_PATCH_REF:-${FLAVOR_VERSION%%.fc*}}"; \
       echo "Using kernel-bazzite patch ref: ${BA_REF}"; \
-      if ! wget -q --spider "${BA_PATCH_REPO_RAW}/${BA_REF}/patch-1-redhat.patch"; then \
+      if ! wget --no-hsts -q --spider "${BA_PATCH_REPO_RAW}/${BA_REF}/patch-1-redhat.patch"; then \
         echo "No matching kernel-bazzite patch ref found: ${BA_REF}" >&2; \
         echo "Pass --build-arg BA_PATCH_REF=<valid kernel-bazzite tag/branch> to override" >&2; \
         exit 1; \
       fi; \
       for p in patch-1-redhat.patch patch-2-handheld.patch patch-3-akmods.patch patch-4-amdgpu-vrr-whitelist.patch; do \
-        wget "${BA_PATCH_REPO_RAW}/${BA_REF}/${p}" -O "/tmp/work/${p}"; \
+        wget --no-hsts "${BA_PATCH_REPO_RAW}/${BA_REF}/${p}" -O "/tmp/work/${p}"; \
         if [[ "$(wc -l < "/tmp/work/${p}")" -gt 9 ]]; then \
           patch -Np1 < "/tmp/work/${p}"; \
         else \
           echo "Skipping empty BA patch: ${p}"; \
         fi; \
       done; \
+      wget --no-hsts "${BA_PATCH_REPO_RAW}/${BA_REF}/Makefile.rhelver" -O "${LINUX_SRC}/Makefile.rhelver"; \
+      if [[ -f "${LINUX_SRC}/drivers/custom/Kconfig" ]]; then \
+        sed -i '/^[[:space:]]*source[[:space:]]\+"drivers\/custom\//d' "${LINUX_SRC}/drivers/custom/Kconfig"; \
+      fi; \
     fi && \
     patch -Np1 < /tmp/work/bc250-40cu-amdgpu.patch
 
@@ -110,20 +114,6 @@ RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
     KBUILD="/usr/src/kernels/${KERNEL_UNAME}" && \
     test -f "${KBUILD}/Module.symvers" && \
     cp "${KBUILD}/Module.symvers" "${LINUX_SRC}/"
-
-# BA patches expect downstream kernel files that are not present in the vanilla tarball.
-# Fetch Makefile.rhelver from the same kernel-bazzite tag as the patch set.
-RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
-    KERNEL_FLAVOR=$(cat /tmp/work/kernel_flavor) && \
-    LINUX_SRC=$(cat /tmp/work/linux_src_path) && \
-    if [[ "${KERNEL_FLAVOR}" == "ba" ]]; then \
-      source /tmp/work/kernel_vars && \
-      BA_REF="${BA_PATCH_REF:-${FLAVOR_VERSION%%.fc*}}"; \
-      if [[ -f "${LINUX_SRC}/drivers/custom/Kconfig" ]]; then \
-        sed -i '/^[[:space:]]*source[[:space:]]\+"drivers\/custom\//d' "${LINUX_SRC}/drivers/custom/Kconfig"; \
-      fi; \
-      wget "${BA_PATCH_REPO_RAW}/${BA_REF}/Makefile.rhelver" -O "${LINUX_SRC}/Makefile.rhelver"; \
-    fi
 
 # Disable custom drivers in kernel config (BA patches reference out-of-tree modules not present)
 RUN LINUX_SRC=$(cat /tmp/work/linux_src_path) && \

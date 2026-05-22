@@ -170,3 +170,5 @@ RUN if command -v bootc >/dev/null; then \
     else \
       echo "Skipping bootc container lint: bootc is not present in the base image"; \
     fi
+
+RUN bootc container lint

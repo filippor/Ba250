@@ -1,6 +1,10 @@
-FROM ghcr.io/ublue-os/bazzite:stable
+ARG BASE_IMAGE="ghcr.io/ublue-os/bazzite:stable"
+FROM ${BASE_IMAGE}
 
 SHELL ["/bin/bash", "-euxo", "pipefail", "-c"]
+
+ARG BA_PATCH_REF=""
+ARG BA_PATCH_REPO_RAW="https://raw.githubusercontent.com/bazzite-org/kernel-bazzite"
 
 RUN mkdir -p /tmp/work
 
@@ -9,9 +13,18 @@ RUN KERNEL_PKG=$(rpm -q --qf '%{NAME}\n' kernel-core | head -n1) && \
     KERNEL_VER=$(rpm -q --qf '%{VERSION}\n' "${KERNEL_PKG}") && \
     KERNEL_REL=$(rpm -q --qf '%{RELEASE}\n' "${KERNEL_PKG}") && \
     KERNEL_ARCH=$(rpm -q --qf '%{ARCH}\n' "${KERNEL_PKG}") && \
-    OGC_RELEASE=$(echo "${KERNEL_REL}" | sed -E 's/\.[0-9]+\.fc[0-9]+.*$//') && \
-    KERNEL_TAG="v${KERNEL_VER}-${OGC_RELEASE}" && \
+    if [[ "${KERNEL_REL}" == *ogc* ]]; then \
+      KERNEL_FLAVOR="ogc"; \
+      FLAVOR_RELEASE=$(echo "${KERNEL_REL}" | sed -E 's/\.[0-9]+\.fc[0-9]+.*$//'); \
+    elif [[ "${KERNEL_REL}" == *ba* ]]; then \
+      KERNEL_FLAVOR="ba"; \
+      FLAVOR_RELEASE=$(echo "${KERNEL_REL}" | sed -E 's/\.[0-9]+\.fc[0-9]+.*$//'); \
+    else \
+      echo "Unsupported kernel flavor in release: ${KERNEL_REL}" >&2; exit 1; \
+    fi && \
+    KERNEL_TAG="v${KERNEL_VER}-${FLAVOR_RELEASE}" && \
     KERNEL_UNAME="${KERNEL_VER}-${KERNEL_REL}.${KERNEL_ARCH}" && \
+    echo "${KERNEL_FLAVOR}" > /tmp/work/kernel_flavor && \
     echo "${KERNEL_TAG}" > /tmp/work/kernel_tag && \
     echo "${KERNEL_UNAME}" > /tmp/work/kernel_uname
 
@@ -22,12 +35,12 @@ RUN dnf install -y \
       dwarves &&\
     dnf clean all
 
-# Get versions    
+# Get versions
 RUN KERNEL_TAG=$(cat /tmp/work/kernel_tag) && \
-    OGC_VERSION="${OGC_VERSION:-${KERNEL_TAG#v}}" && \
-    KERNEL_VERSION="${OGC_VERSION%-ogc*}" && \
+    KERNEL_FLAVOR=$(cat /tmp/work/kernel_flavor) && \
+    FLAVOR_VERSION="${KERNEL_TAG#v}" && \
+    KERNEL_VERSION="${FLAVOR_VERSION%-${KERNEL_FLAVOR}*}" && \
     MAJOR_VERSION="${KERNEL_VERSION%%.*}.x" && \
-    OGC_REV="${OGC_VERSION##*-ogc}" && \
     BASE_KVER="${KERNEL_VERSION%.*}" && \
     STABLE_KVER="${KERNEL_VERSION##*.}" && \
     if [ "${STABLE_KVER}" = "0" ]; then \
@@ -36,30 +49,47 @@ RUN KERNEL_TAG=$(cat /tmp/work/kernel_tag) && \
       TAR_KVER="${KERNEL_VERSION}"; \
     fi && \
     printf '%s\n' \
-      "OGC_VERSION=${OGC_VERSION}" \
+      "KERNEL_FLAVOR=${KERNEL_FLAVOR}" \
+      "FLAVOR_VERSION=${FLAVOR_VERSION}" \
       "KERNEL_VERSION=${KERNEL_VERSION}" \
       "MAJOR_VERSION=${MAJOR_VERSION}" \
-      "OGC_REV=${OGC_REV}" \
       "BASE_KVER=${BASE_KVER}" \
       "STABLE_KVER=${STABLE_KVER}" \
       "TAR_KVER=${TAR_KVER}" \
-      > /tmp/work/ogc_vars
+      > /tmp/work/kernel_vars
 
-# Fetch OGC source matching installed kernel
+# Fetch source and apply flavor patch(es)
 RUN KERNEL_TAG=$(cat /tmp/work/kernel_tag) && \
-    source /tmp/work/ogc_vars && \
+    source /tmp/work/kernel_vars && \
     LINUX_SRC="/tmp/work/linux-src" && \
     cd /tmp/work && \
     wget https://cdn.kernel.org/pub/linux/kernel/v${MAJOR_VERSION}/linux-${TAR_KVER}.tar.xz && \
     wget https://cdn.kernel.org/pub/linux/kernel/v${MAJOR_VERSION}/linux-${TAR_KVER}.tar.sign && \
-    wget https://github.com/OpenGamingCollective/linux/releases/download/v${OGC_VERSION}/monolithic.patch && \
-    wget https://github.com/OpenGamingCollective/linux/releases/download/v${OGC_VERSION}/monolithic.patch.sig && \
     wget https://raw.githubusercontent.com/duggasco/bc250-40cu-unlock/refs/heads/main/patch/bc250-40cu-amdgpu.patch &&  \
     tar -xf linux-${TAR_KVER}.tar.xz && \
     mv linux-${TAR_KVER} "${LINUX_SRC}" && \
     echo "${LINUX_SRC}" > /tmp/work/linux_src_path && \
     cd "${LINUX_SRC}" && \
-    patch -Np1 < ../monolithic.patch && \
+    if [[ "${KERNEL_FLAVOR}" == "ogc" ]]; then \
+      wget "https://github.com/OpenGamingCollective/linux/releases/download/v${FLAVOR_VERSION}/monolithic.patch" -O /tmp/work/flavor.patch && \
+      patch -Np1 < /tmp/work/flavor.patch; \
+    elif [[ "${KERNEL_FLAVOR}" == "ba" ]]; then \
+      BA_REF="${BA_PATCH_REF:-${FLAVOR_VERSION}}"; \
+      echo "Using kernel-bazzite patch ref: ${BA_REF}"; \
+      if ! wget -q --spider "${BA_PATCH_REPO_RAW}/${BA_REF}/patch-1-redhat.patch"; then \
+        echo "No matching kernel-bazzite patch ref found: ${BA_REF}" >&2; \
+        echo "Pass --build-arg BA_PATCH_REF=<valid kernel-bazzite tag/branch> to override" >&2; \
+        exit 1; \
+      fi; \
+      for p in patch-1-redhat.patch patch-2-handheld.patch patch-3-akmods.patch patch-4-amdgpu-vrr-whitelist.patch; do \
+        wget "${BA_PATCH_REPO_RAW}/${BA_REF}/${p}" -O "/tmp/work/${p}"; \
+        if [[ "$(wc -l < "/tmp/work/${p}")" -gt 9 ]]; then \
+          patch -Np1 < "/tmp/work/${p}"; \
+        else \
+          echo "Skipping empty BA patch: ${p}"; \
+        fi; \
+      done; \
+    fi && \
     patch -Np1 < ../bc250-40cu-amdgpu.patch
 
    
@@ -118,5 +148,7 @@ RUN dnf remove -y \
       dwarves  && \
     dnf clean all && \
     rm -rf /tmp/work /var/cache/dnf
+
+RUN command -v ostree >/dev/null || (dnf install -y ostree && dnf clean all)
 
 RUN bootc container lint

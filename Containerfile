@@ -38,15 +38,15 @@ RUN KERNEL_TAG=$(cat /tmp/work/kernel_tag) && \
     else \
       TAR_KVER="${KERNEL_VERSION}"; \
     fi && \
-    cat > /tmp/work/ogc_vars <<EOF
-OGC_VERSION=${OGC_VERSION}
-KERNEL_VERSION=${KERNEL_VERSION}
-MAJOR_VERSION=${MAJOR_VERSION}
-OGC_REV=${OGC_REV}
-BASE_KVER=${BASE_KVER}
-STABLE_KVER=${STABLE_KVER}
-TAR_KVER=${TAR_KVER}
-EOF
+    printf '%s\n' \
+      "OGC_VERSION=${OGC_VERSION}" \
+      "KERNEL_VERSION=${KERNEL_VERSION}" \
+      "MAJOR_VERSION=${MAJOR_VERSION}" \
+      "OGC_REV=${OGC_REV}" \
+      "BASE_KVER=${BASE_KVER}" \
+      "STABLE_KVER=${STABLE_KVER}" \
+      "TAR_KVER=${TAR_KVER}" \
+      > /tmp/work/ogc_vars
 
 # Fetch OGC source matching installed kernel
 RUN KERNEL_TAG=$(cat /tmp/work/kernel_tag) && \

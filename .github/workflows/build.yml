@@ -54,7 +54,7 @@ jobs:
           echo "IMAGE_REGISTRY=${IMAGE_REGISTRY,,}" >> ${GITHUB_ENV}
           BASE_IMAGE_NAME="${IMAGE_NAME,,}"
           echo "IMAGE_NAME=${BASE_IMAGE_NAME}${{ matrix.image_suffix }}" >> ${GITHUB_ENV}
-          echo "DEFAULT_TAG=latest-${{ matrix.tag_suffix }}" >> ${GITHUB_ENV}
+          echo "DEFAULT_TAG=latest" >> ${GITHUB_ENV}
 
       # These stage versions are pinned by https://github.com/renovatebot/renovate
       - name: Checkout

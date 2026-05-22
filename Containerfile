@@ -133,4 +133,4 @@ RUN dnf remove -y \
 
 RUN command -v ostree >/dev/null || (dnf install -y ostree && dnf clean all)
 
-RUN ostree container commit
+RUN bootc container lint

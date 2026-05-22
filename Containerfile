@@ -148,7 +148,4 @@ RUN dnf remove -y \
       dwarves  && \
     dnf clean all && \
     rm -rf /tmp/work /var/cache/dnf
-
-RUN command -v ostree >/dev/null || (dnf install -y ostree && dnf clean all)
-
-RUN bootc container lint
+    RUN bootc container lint

@@ -74,7 +74,7 @@ RUN KERNEL_TAG=$(cat /tmp/work/kernel_tag) && \
       wget "https://github.com/OpenGamingCollective/linux/releases/download/v${FLAVOR_VERSION}/monolithic.patch" -O /tmp/work/flavor.patch && \
       patch -Np1 < /tmp/work/flavor.patch; \
     elif [[ "${KERNEL_FLAVOR}" == "ba" ]]; then \
-      BA_REF="${BA_PATCH_REF:-${FLAVOR_VERSION}}"; \
+      BA_REF="${BA_PATCH_REF:-${FLAVOR_VERSION%%.fc*}}"; \
       echo "Using kernel-bazzite patch ref: ${BA_REF}"; \
       if ! wget -q --spider "${BA_PATCH_REPO_RAW}/${BA_REF}/patch-1-redhat.patch"; then \
         echo "No matching kernel-bazzite patch ref found: ${BA_REF}" >&2; \

@@ -25,56 +25,89 @@ RUN dnf install -y \
       python3 dracut kmod && \
     dnf clean all
 
+# Get versions    
+RUN KERNEL_TAG=$(cat /tmp/work/kernel_tag) && \
+    OGC_VERSION="${OGC_VERSION:-${KERNEL_TAG#v}}" && \
+    KERNEL_VERSION="${OGC_VERSION%-ogc*}" && \
+    MAJOR_VERSION="${KERNEL_VERSION%%.*}.x" && \
+    OGC_REV="${OGC_VERSION##*-ogc}" && \
+    BASE_KVER="${KERNEL_VERSION%.*}" && \
+    STABLE_KVER="${KERNEL_VERSION##*.}" && \
+    if [ "${STABLE_KVER}" = "0" ]; then \
+      TAR_KVER="${BASE_KVER}"; \
+    else \
+      TAR_KVER="${KERNEL_VERSION}"; \
+    fi && \
+    cat > /tmp/work/ogc_vars <<EOF
+OGC_VERSION=${OGC_VERSION}
+KERNEL_VERSION=${KERNEL_VERSION}
+MAJOR_VERSION=${MAJOR_VERSION}
+OGC_REV=${OGC_REV}
+BASE_KVER=${BASE_KVER}
+STABLE_KVER=${STABLE_KVER}
+TAR_KVER=${TAR_KVER}
+EOF
+
 # Fetch OGC source matching installed kernel
 RUN KERNEL_TAG=$(cat /tmp/work/kernel_tag) && \
-    curl -L -o /tmp/work/linux.zip \
-      "https://github.com/OpenGamingCollective/linux/archive/refs/tags/${KERNEL_TAG}.zip" && \
-    unzip /tmp/work/linux.zip -d /tmp/work && \
-    mv /tmp/work/linux-* /tmp/work/linux-src
+    source /tmp/work/ogc_vars && \
+    LINUX_SRC="/tmp/work/linux-src" && \
+    cd /tmp/work && \
+    wget https://cdn.kernel.org/pub/linux/kernel/v${MAJOR_VERSION}/linux-${TAR_KVER}.tar.xz && \
+    wget https://cdn.kernel.org/pub/linux/kernel/v${MAJOR_VERSION}/linux-${TAR_KVER}.tar.sign && \
+    wget https://github.com/OpenGamingCollective/linux/releases/download/v${OGC_VERSION}/monolithic.patch && \
+    wget https://github.com/OpenGamingCollective/linux/releases/download/v${OGC_VERSION}/monolithic.patch.sig && \
+    wget https://raw.githubusercontent.com/duggasco/bc250-40cu-unlock/refs/heads/main/patch/bc250-40cu-amdgpu.patch &&  \
+    tar -xf linux-${TAR_KVER}.tar.xz && \
+    mv linux-${TAR_KVER} "${LINUX_SRC}" && \
+    echo "${LINUX_SRC}" > /tmp/work/linux_src_path && \
+    cd "${LINUX_SRC}" && \
+    patch -Np1 < ../monolithic.patch && \
+    patch -Np1 < ../bc250-40cu-amdgpu.patch
 
-# Local patch from build context
-COPY enable_40_cu.patch /tmp/work/bc250-40cu-amdgpu.patch
-
-RUN patch -d /tmp/work/linux-src -p1 < /tmp/work/bc250-40cu-amdgpu.patch
+   
 
 # Copy matching config into source tree only to keep generated headers/options aligned
 RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
-    if [[ -f "/usr/src/kernels/${KERNEL_UNAME}/.config" ]]; then \
-      cp "/usr/src/kernels/${KERNEL_UNAME}/.config" /tmp/work/linux-src/.config; \
-    elif [[ -f "/usr/lib/modules/${KERNEL_UNAME}/build/.config" ]]; then \
-      cp "/usr/lib/modules/${KERNEL_UNAME}/build/.config" /tmp/work/linux-src/.config; \
+    LINUX_SRC=$(cat /tmp/work/linux_src_path) && \
+    test -d "${LINUX_SRC}" && \
+    if [[ -f "/usr/lib/modules/${KERNEL_UNAME}/build/.config" ]]; then \
+      cp "/usr/lib/modules/${KERNEL_UNAME}/build/.config" "${LINUX_SRC}/.config"; \
     else \
       echo "Kernel config not found for ${KERNEL_UNAME}" >&2; exit 1; \
     fi
 
 # Build only amdgpu against installed kernel-devel tree
 RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
+  LINUX_SRC=$(cat /tmp/work/linux_src_path) && \
     KBUILD="/usr/src/kernels/${KERNEL_UNAME}" && \
-    MODSRC="/tmp/work/linux-src/drivers/gpu/drm/amd/amdgpu" && \
+  MODSRC="${LINUX_SRC}/drivers/gpu/drm/amd/amdgpu" && \
     test -d "${KBUILD}" && test -f "${KBUILD}/Module.symvers" && \
     if grep -q "CONFIG_CC_IS_CLANG=y" "${KBUILD}/.config"; then \
       echo "Building with clang/LLVM"; \
       env CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 \
-        make -C "${KBUILD}" M="${MODSRC}" -j"$(nproc)" modules; \
+      make -C "${KBUILD}" j"$(nproc)" modules_prepare; \
+      make -C "${KBUILD}" M="${MODSRC}" -j"$(nproc)" modules modules_install; \
     else \
       echo "Building with GCC"; \
-      make -C "${KBUILD}" M="${MODSRC}" -j"$(nproc)" modules; \
+      make -C "${KBUILD}" j"$(nproc)" modules_prepare; \
+      make -C "${KBUILD}" M="${MODSRC}" -j"$(nproc)" modules modules_install; \
     fi
-# Replace amdgpu module, preserving original compression format
-RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
-    MODULE_DIR="/usr/lib/modules/${KERNEL_UNAME}/kernel/drivers/gpu/drm/amd/amdgpu" && \
-    OEM_BASE="${MODULE_DIR}/amdgpu.ko" && \
-    SRC_KO="/tmp/work/linux-src/drivers/gpu/drm/amd/amdgpu/amdgpu.ko" && \
-    mkdir -p "${MODULE_DIR}" && \
-    test -f "${SRC_KO}" && \
-    if [[ -f "${OEM_BASE}.xz" ]]; then \
-      xz -f "${SRC_KO}" && install -D -m 0644 "${SRC_KO}.xz" "${OEM_BASE}.xz"; \
-    elif [[ -f "${OEM_BASE}.zst" ]]; then \
-      zstd -f "${SRC_KO}" -o "${SRC_KO}.zst" && install -D -m 0644 "${SRC_KO}.zst" "${OEM_BASE}.zst"; \
-    else \
-      install -D -m 0644 "${SRC_KO}" "${OEM_BASE}"; \
-    fi && \
-    depmod -a "${KERNEL_UNAME}"
+# # Replace amdgpu module, preserving original compression format
+# RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
+#     MODULE_DIR="/usr/lib/modules/${KERNEL_UNAME}/kernel/drivers/gpu/drm/amd/amdgpu" && \
+#     OEM_BASE="${MODULE_DIR}/amdgpu.ko" && \
+#     SRC_KO="/tmp/work/linux-src/drivers/gpu/drm/amd/amdgpu/amdgpu.ko" && \
+#     mkdir -p "${MODULE_DIR}" && \
+#     test -f "${SRC_KO}" && \
+#     if [[ -f "${OEM_BASE}.xz" ]]; then \
+#       xz -f "${SRC_KO}" && install -D -m 0644 "${SRC_KO}.xz" "${OEM_BASE}.xz"; \
+#     elif [[ -f "${OEM_BASE}.zst" ]]; then \
+#       zstd -f "${SRC_KO}" -o "${SRC_KO}.zst" && install -D -m 0644 "${SRC_KO}.zst" "${OEM_BASE}.zst"; \
+#     else \
+#       install -D -m 0644 "${SRC_KO}" "${OEM_BASE}"; \
+#     fi && \
+#     depmod -a "${KERNEL_UNAME}"
 
 RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
     dracut --force --kver "${KERNEL_UNAME}"

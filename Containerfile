@@ -17,12 +17,9 @@ RUN KERNEL_PKG=$(rpm -q --qf '%{NAME}\n' kernel-core | head -n1) && \
 
 # Build deps + kernel-devel for matching Module.symvers/build tree
 RUN dnf install -y \
-      curl unzip patch zstd xz \
+      patch \
       clang lld llvm \
-      gcc make bc bison flex \
-      elfutils-libelf-devel openssl openssl-devel \
-      dwarves perl rsync findutils cpio \
-      python3 dracut kmod && \
+      dwarves &&\
     dnf clean all
 
 # Get versions    
@@ -122,12 +119,9 @@ RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
     chmod 0600 "/usr/lib/modules/${KERNEL_UNAME}/initramfs.img"
 
 RUN dnf remove -y \
-      kernel-devel \
-  unzip patch zstd xz \
+      patch \
       clang lld llvm \
-      gcc make bc bison flex \
-      elfutils-libelf-devel openssl-devel \
-      dwarves perl rsync && \
+      dwarves  && \
     dnf clean all && \
     rm -rf /tmp/work /var/cache/dnf
 

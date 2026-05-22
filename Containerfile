@@ -90,7 +90,7 @@ RUN KERNEL_TAG=$(cat /tmp/work/kernel_tag) && \
         fi; \
       done; \
     fi && \
-    patch -Np1 < ../bc250-40cu-amdgpu.patch
+    patch -Np1 < /tmp/work/bc250-40cu-amdgpu.patch
 
    
 
@@ -110,6 +110,11 @@ RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
     KBUILD="/usr/src/kernels/${KERNEL_UNAME}" && \
     test -f "${KBUILD}/Module.symvers" && \
     cp "${KBUILD}/Module.symvers" "${LINUX_SRC}/"
+
+# Disable custom drivers in kernel config (BA patches reference out-of-tree modules not present)
+RUN LINUX_SRC=$(cat /tmp/work/linux_src_path) && \
+    sed -i '/^CONFIG_DRIVERS_CUSTOM=/d; /^# CONFIG_DRIVERS_CUSTOM/d' "${LINUX_SRC}/.config" && \
+    echo "# CONFIG_DRIVERS_CUSTOM is not set" >> "${LINUX_SRC}/.config"
 
 # Build amdgpu from full patched tree using in-tree module path
 RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
@@ -148,4 +153,4 @@ RUN dnf remove -y \
       dwarves  && \
     dnf clean all && \
     rm -rf /tmp/work /var/cache/dnf
-    RUN bootc container lint
+RUN bootc container lint

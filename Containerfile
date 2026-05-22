@@ -86,11 +86,11 @@ RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
     if grep -q "CONFIG_CC_IS_CLANG=y" "${KBUILD}/.config"; then \
       echo "Building with clang/LLVM"; \
       env CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 \
-      make -C "${KBUILD}" j"$(nproc)" modules_prepare; \
+      make -C "${KBUILD}" -j"$(nproc)" modules_prepare; \
       make -C "${KBUILD}" M="${MODSRC}" -j"$(nproc)" modules modules_install; \
     else \
       echo "Building with GCC"; \
-      make -C "${KBUILD}" j"$(nproc)" modules_prepare; \
+      make -C "${KBUILD}" -j"$(nproc)" modules_prepare; \
       make -C "${KBUILD}" M="${MODSRC}" -j"$(nproc)" modules modules_install; \
     fi
 # # Replace amdgpu module, preserving original compression format

@@ -77,19 +77,28 @@ RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
       echo "Kernel config not found for ${KERNEL_UNAME}" >&2; exit 1; \
     fi
 
-# Build only amdgpu against installed kernel-devel tree
+# Copy Module.symvers from kernel-devel into patched source tree for binary compatibility
 RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
-  LINUX_SRC=$(cat /tmp/work/linux_src_path) && \
+    LINUX_SRC=$(cat /tmp/work/linux_src_path) && \
     KBUILD="/usr/src/kernels/${KERNEL_UNAME}" && \
-  MODSRC="${LINUX_SRC}/drivers/gpu/drm/amd/amdgpu" && \
-    test -d "${KBUILD}" && test -f "${KBUILD}/Module.symvers" && \
-    if grep -q "CONFIG_CC_IS_CLANG=y" "${KBUILD}/.config"; then \
+    test -f "${KBUILD}/Module.symvers" && \
+    cp "${KBUILD}/Module.symvers" "${LINUX_SRC}/"
+
+# Build amdgpu against patched kernel source (with kernel-devel Module.symvers for compatibility)
+RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
+    LINUX_SRC=$(cat /tmp/work/linux_src_path) && \
+    MODSRC="${LINUX_SRC}/drivers/gpu/drm/amd/amdgpu" && \
+    test -d "${LINUX_SRC}" && test -f "${LINUX_SRC}/.config" && \
+    cd "${LINUX_SRC}" && \
+    if grep -q "CONFIG_CC_IS_CLANG=y" ".config"; then \
       echo "Building with clang/LLVM"; \
       env CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 \
-      make -C "${KBUILD}" M="${MODSRC}" -j"$(nproc)" modules modules_install; \
+      make -j"$(nproc)" modules_prepare; \
+      make M="${MODSRC}" -j"$(nproc)" modules modules_install; \
     else \
       echo "Building with GCC"; \
-      make -C "${KBUILD}" M="${MODSRC}" -j"$(nproc)" modules modules_install; \
+      make -j"$(nproc)" modules_prepare; \
+      make M="${MODSRC}" -j"$(nproc)" modules modules_install; \
     fi
 # # Replace amdgpu module, preserving original compression format
 # RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \

@@ -97,21 +97,7 @@ RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
       make -j"$(nproc)" modules_prepare; \
       make M=drivers/gpu/drm/amd/amdgpu -j"$(nproc)" modules modules_install; \
     fi
-# # Replace agmdgpu module, preserving original compression format
-# RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
-#     MODULE_DIR="/usr/lib/modules/${KERNEL_UNAME}/kernel/drivers/gpu/drm/amd/amdgpu" && \
-#     OEM_BASE="${MODULE_DIR}/amdgpu.ko" && \
-#     SRC_KO="/tmp/work/linux-src/drivers/gpu/drm/amd/amdgpu/amdgpu.ko" && \
-#     mkdir -p "${MODULE_DIR}" && \
-#     test -f "${SRC_KO}" && \
-#     if [[ -f "${OEM_BASE}.xz" ]]; then \
-#       xz -f "${SRC_KO}" && install -D -m 0644 "${SRC_KO}.xz" "${OEM_BASE}.xz"; \
-#     elif [[ -f "${OEM_BASE}.zst" ]]; then \
-#       zstd -f "${SRC_KO}" -o "${SRC_KO}.zst" && install -D -m 0644 "${SRC_KO}.zst" "${OEM_BASE}.zst"; \
-#     else \
-#       install -D -m 0644 "${SRC_KO}" "${OEM_BASE}"; \
-#     fi && \
-#     depmod -a "${KERNEL_UNAME}"
+
 
 RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
     /usr/bin/dracut --no-hostonly --kver "${KERNEL_UNAME}" --reproducible --zstd \
@@ -124,7 +110,5 @@ RUN dnf remove -y \
       dwarves  && \
     dnf clean all && \
     rm -rf /tmp/work /var/cache/dnf
-
-RUN command -v ostree >/dev/null || (dnf install -y ostree && dnf clean all)
 
 RUN bootc container lint

@@ -100,7 +100,7 @@ RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
       make -j"$(nproc)" modules_prepare; \
       make M=drivers/gpu/drm/amd/amdgpu -j"$(nproc)" modules modules_install; \
     fi
-# # Replace amdgpu module, preserving original compression format
+# # Replace agmdgpu module, preserving original compression format
 # RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
 #     MODULE_DIR="/usr/lib/modules/${KERNEL_UNAME}/kernel/drivers/gpu/drm/amd/amdgpu" && \
 #     OEM_BASE="${MODULE_DIR}/amdgpu.ko" && \
@@ -117,11 +117,15 @@ RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
 #     depmod -a "${KERNEL_UNAME}"
 
 RUN KERNEL_UNAME=$(cat /tmp/work/kernel_uname) && \
-    dracut --force --kver "${KERNEL_UNAME}"
+    mkdir -p /tmp/work/dracut-empty/conf.d && \
+    : > /tmp/work/dracut-empty/dracut.conf && \
+    dracut --force --kver "${KERNEL_UNAME}" \
+      --conf /tmp/work/dracut-empty/dracut.conf \
+      --confdir /tmp/work/dracut-empty/conf.d
 
 RUN dnf remove -y \
       kernel-devel \
-      curl unzip patch zstd xz \
+  unzip patch zstd xz \
       clang lld llvm \
       gcc make bc bison flex \
       elfutils-libelf-devel openssl-devel \
